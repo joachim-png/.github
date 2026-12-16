@@ -1,0 +1,20 @@
+# Ruft den zentralen Sicherheits-Check aus joachim-png/.github auf.
+# Diese Datei ist in jedem Repo identisch – einfach hineinkopieren.
+name: Security & Datenschutz
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"   # montags 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  security:
+    uses: joachim-png/.github/.github/workflows/security.yml@main

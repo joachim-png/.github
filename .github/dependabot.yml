@@ -1,0 +1,11 @@
+# Dependabot schlägt einmal pro Woche Updates vor, jeweils als eigenen Pull Request.
+# Die GitHub-Bausteine in den Workflows sind auf Commit-Hashes festgelegt (sicherer als
+# Versionsnamen); Dependabot hält diese Hashes aktuell. Gemergt wird nur von Joe.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "Abhängigkeiten"

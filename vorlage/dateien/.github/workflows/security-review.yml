@@ -1,0 +1,105 @@
+# Aus joachim-png/.github/vorlage. Hier nicht ändern, sondern dort (uebernehmen.py).
+name: Security & Datenschutz Review
+
+# Läuft bei jedem Pull Request: neu geöffnet, neue Commits, wieder geöffnet,
+# oder von Entwurf auf "bereit zur Prüfung" gesetzt.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# Läuft pro PR immer nur einmal gleichzeitig; ein neuer Commit bricht die
+# laufende Prüfung ab und startet neu (spart Minuten und Tokens).
+concurrency:
+  group: security-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  security-review:
+    # Entwürfe werden nicht geprüft
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read        # Code lesen
+      pull-requests: write  # Kommentar am PR schreiben
+      issues: write
+      id-token: write       # nötig für die Anmeldung der Claude-GitHub-App
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0    # ganze Historie, damit der Diff zum Zielbranch möglich ist
+
+      - name: Alte Bewertungsdatei entfernen
+        # Der PR selbst darf keine fertige Bewertung mitbringen.
+        run: rm -f security-verdict.txt
+
+      - name: Zugang zu Claude vorhanden?
+        env:
+          HAT_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          AUSLOESER: ${{ github.actor }}
+        run: |
+          if [ "$HAT_TOKEN" != "true" ]; then
+            if [ "$AUSLOESER" = "dependabot[bot]" ]; then
+              echo "::error::Dependabot bekommt keine normalen Secrets. Lege CLAUDE_CODE_OAUTH_TOKEN zusätzlich unter Settings → Secrets and variables → Dependabot an und schreibe danach '@dependabot recreate' in den PR."
+            else
+              echo "::error::Das Secret CLAUDE_CODE_OAUTH_TOKEN fehlt. Anlegen unter Settings → Secrets and variables → Actions (Wert aus 'claude setup-token')."
+            fi
+            exit 1
+          fi
+
+      - name: Sicherheitsprüfung durch Claude
+        id: review
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          # Anmeldung über das Claude-Abo (Token aus `claude setup-token`,
+          # hinterlegt als Repository Secret CLAUDE_CODE_OAUTH_TOKEN)
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+          prompt: |
+            Du bist der Sicherheits- und Datenschutzprüfer dieses Repositories.
+            Lies zuerst die Datei `.claude/agents/security-reviewer.md` und befolge
+            sie vollständig – sie ist deine Arbeitsanweisung (Prüfbereiche,
+            Vorgehen, Berichtsformat).
+
+            Zu prüfen ist Pull Request #${{ github.event.pull_request.number }}
+            im Repository ${{ github.repository }}.
+            Zielbranch: ${{ github.event.pull_request.base.ref }}
+            Quellbranch: ${{ github.event.pull_request.head.ref }}
+
+            Den Diff bekommst du mit:
+              git diff origin/${{ github.event.pull_request.base.ref }}...HEAD
+
+            Nach der Prüfung:
+            1. Poste den vollständigen Bericht (Ampel, Funde, Abschnitt
+               „Verknüpfungen nach außen") als Kommentar am Pull Request.
+            2. Setze für jeden Fund mit Stufe KRITISCH oder HOCH zusätzlich
+               einen Inline-Kommentar an der betroffenen Codezeile.
+            3. Schreibe die Ampel als einzelnes Wort in die Datei
+               `security-verdict.txt` im Arbeitsverzeichnis:
+               BLOCKIERT, VORBEHALT oder FREIGEGEBEN.
+
+            Ändere keinen Code. Erfinde keine Funde. Antworte auf Deutsch.
+
+          claude_args: |
+            --max-turns 40
+            --allowedTools "Read,Grep,Glob,Write,Bash(git diff origin/:*),Bash(git log:*),Bash(git show:*),mcp__github_comment__update_claude_comment,mcp__github_inline_comment__create_inline_comment"
+
+      - name: Merge blockieren, wenn Claude BLOCKIERT meldet
+        run: |
+          if [ ! -f security-verdict.txt ]; then
+            echo "::warning::Keine Bewertungsdatei gefunden – Prüfung unvollständig."
+            exit 1
+          fi
+          VERDICT=$(tr -d '[:space:]' < security-verdict.txt)
+          echo "Bewertung: $VERDICT"
+          if [ "$VERDICT" = "BLOCKIERT" ]; then
+            echo "::error::Sicherheitsprüfung: kritische Funde. Siehe PR-Kommentar."
+            exit 1
+          fi
+          if [ "$VERDICT" = "VORBEHALT" ]; then
+            echo "::warning::Sicherheitsprüfung mit Vorbehalt: Funde klären, bevor gemergt wird. Siehe PR-Kommentar."
+          elif [ "$VERDICT" != "FREIGEGEBEN" ]; then
+            echo "::error::Unbekannte Bewertung: $VERDICT"
+            exit 1
+          fi
